@@ -1,38 +1,6 @@
 const QUEUE_KEY = "richcareQueues";
 const APPOINTMENT_KEY = "richcareAppointments";
-
-const ADMIN_USER = "admin";
-const ADMIN_PASS = "richcare1214";
-
-document.addEventListener("DOMContentLoaded", function() {
-
-    const loginForm = document.getElementById("loginForm");
-    const loginPage = document.getElementById("loginPage");
-    const dashboardPage = document.getElementById("dashboardPage");
-    const loginError = document.getElementById("loginError");
-
-    if (!loginForm || !loginPage || !dashboardPage) {
-        alert("Admin HTML error: Please check your login and dashboard IDs.");
-        return;
-    }
-
-    loginForm.addEventListener("submit", function(e) {
-        e.preventDefault();
-
-        const username = document.getElementById("username").value.trim();
-        const password = document.getElementById("password").value;
-
-        if (username === ADMIN_USER && password === ADMIN_PASS) {
-            loginPage.style.display = "none";
-            dashboardPage.style.display = "flex";
-            loginError.textContent = "";
-            loadDashboard();
-        } else {
-            loginError.textContent = "Incorrect username or password.";
-        }
-    });
-
-});
+const COUNTER_KEY = "richcareQueueCounter";
 
 function getData(key) {
     try {
@@ -42,111 +10,162 @@ function getData(key) {
     }
 }
 
-function safe(value) {
+function escapeHTML(value) {
     return String(value ?? "").replace(/[&<>"']/g, char => ({
-        "&": "&amp;",
-        "<": "&lt;",
-        ">": "&gt;",
-        '"': "&quot;",
-        "'": "&#39;"
+        "&": "&amp;", "<": "&lt;", ">": "&gt;",
+        '"': "&quot;", "'": "&#39;"
     })[char]);
 }
 
-function loadDashboard() {
-    const patients = getData(QUEUE_KEY);
-    const appointments = getData(APPOINTMENT_KEY);
+let patients = getData(QUEUE_KEY);
 
-    document.getElementById("totalPatients").textContent = patients.length;
-    document.getElementById("totalAppointments").textContent = appointments.length;
-
-    document.getElementById("waitingPatients").textContent =
-        patients.filter(p => p.status === "Waiting").length;
-
-    loadPatients(patients);
-    loadAppointments(appointments);
+if (patients.length === 0) {
+    const oldPatients = getData("richcareQueueList");
+    if (oldPatients.length) {
+        patients = oldPatients.map(p => ({
+            queueNumber: p.queueNumber || p.number,
+            number: p.number || p.queueNumber,
+            name: p.name,
+            schoolId: p.schoolId,
+            contact: p.contact || "",
+            type: p.type || "",
+            service: p.service,
+            reason: p.reason || "",
+            status: p.status || "Waiting"
+        }));
+        localStorage.setItem(QUEUE_KEY, JSON.stringify(patients));
+    }
 }
 
-function loadPatients(patients) {
-    const table = document.getElementById("patientTable");
+function nextCounter() {
+    let count = Number(localStorage.getItem(COUNTER_KEY)) || 0;
+    patients.forEach(p => {
+        const n = Number(String(p.queueNumber || p.number || "").replace("RC-", ""));
+        if (n > count) count = n;
+    });
+    return count;
+}
 
-    if (!table) return;
+let queueCounter = nextCounter();
 
-    if (patients.length === 0) {
-        table.innerHTML = '<tr><td colspan="6">No patient records found.</td></tr>';
+const queueForm = document.getElementById("queueForm");
+
+if (queueForm) {
+    queueForm.addEventListener("submit", function(e) {
+        e.preventDefault();
+
+        const name = document.getElementById("fullName").value.trim();
+        const schoolId = document.getElementById("schoolId").value.trim();
+        const type = document.getElementById("patientType").value;
+        const contact = document.getElementById("contact").value.trim();
+        const service = document.getElementById("service").value;
+        const reason = document.getElementById("reason").value.trim();
+
+        if (!name || !schoolId || !type || !service) {
+            alert("Please complete all required fields.");
+            return;
+        }
+
+        queueCounter++;
+        const queueNumber = "RC-" + String(queueCounter).padStart(3, "0");
+
+        const patient = {
+            queueNumber,
+            number: queueNumber,
+            name,
+            schoolId,
+            contact,
+            type,
+            service,
+            reason,
+            status: "Waiting"
+        };
+
+        patients.push(patient);
+        localStorage.setItem(QUEUE_KEY, JSON.stringify(patients));
+        localStorage.setItem(COUNTER_KEY, queueCounter);
+
+        document.getElementById("ticketNumber").textContent = queueNumber;
+        document.getElementById("ticketName").textContent = name;
+        document.getElementById("ticketService").textContent = service;
+        document.getElementById("ticketType").textContent = type;
+        document.getElementById("ticketStatus").textContent = "Waiting";
+
+        const ticket = document.getElementById("ticketResult");
+        ticket.classList.remove("hidden");
+        ticket.style.display = "block";
+        ticket.scrollIntoView({ behavior: "smooth", block: "center" });
+
+        queueForm.reset();
+    });
+}
+
+function checkStatus() {
+    const search = document.getElementById("searchTicket").value.trim().toUpperCase();
+    const output = document.getElementById("statusResult");
+
+    if (!search) {
+        output.textContent = "Please enter your queue number.";
         return;
     }
 
-    table.innerHTML = patients.map((p, index) => `
-        <tr>
-            <td>${safe(p.queueNumber)}</td>
-            <td>${safe(p.name)}</td>
-            <td>${safe(p.schoolId)}</td>
-            <td>${safe(p.contact)}</td>
-            <td>${safe(p.service)}</td>
-            <td>
-                <select onchange="updatePatient(${index}, this.value)">
-                    ${["Waiting", "Serving", "Completed", "Cancelled"].map(status => `
-                        <option value="${status}" ${p.status === status ? "selected" : ""}>
-                            ${status}
-                        </option>
-                    `).join("")}
-                </select>
-            </td>
-        </tr>
-    `).join("");
-}
+    const currentPatients = getData(QUEUE_KEY);
+    const patient = currentPatients.find(p =>
+        (p.queueNumber || p.number) === search
+    );
 
-function updatePatient(index, status) {
-    const patients = getData(QUEUE_KEY);
-    if (!patients[index]) return;
-
-    patients[index].status = status;
-    localStorage.setItem(QUEUE_KEY, JSON.stringify(patients));
-    loadDashboard();
-}
-
-function loadAppointments(appointments) {
-    const table = document.getElementById("appointmentTable");
-
-    if (!table) return;
-
-    if (appointments.length === 0) {
-        table.innerHTML = '<tr><td colspan="6">No appointment records found.</td></tr>';
+    if (!patient) {
+        output.textContent = "Queue number not found.";
         return;
     }
 
-    table.innerHTML = appointments.map((a, index) => `
-        <tr>
-            <td>${safe(a.name)}</td>
-            <td>${safe(a.schoolId)}</td>
-            <td>${safe(a.contact)}</td>
-            <td>${safe(a.date)}</td>
-            <td>${safe(a.time)}</td>
-            <td>
-                <select onchange="updateAppointment(${index}, this.value)">
-                    ${["Pending", "Approved", "Completed", "Cancelled"].map(status => `
-                        <option value="${status}" ${a.status === status ? "selected" : ""}>
-                            ${status}
-                        </option>
-                    `).join("")}
-                </select>
-            </td>
-        </tr>
-    `).join("");
+    output.innerHTML = `
+        <div class="ticket">
+            <h3>Queue Information</h3>
+            <h1>${escapeHTML(patient.queueNumber || patient.number)}</h1>
+            <p>Patient: <strong>${escapeHTML(patient.name)}</strong></p>
+            <p>Service: <strong>${escapeHTML(patient.service)}</strong></p>
+            <p>Status: <strong>${escapeHTML(patient.status)}</strong></p>
+        </div>
+    `;
 }
 
-function updateAppointment(index, status) {
-    const appointments = getData(APPOINTMENT_KEY);
-    if (!appointments[index]) return;
-
-    appointments[index].status = status;
-    localStorage.setItem(APPOINTMENT_KEY, JSON.stringify(appointments));
-    loadDashboard();
+function printTicket() {
+    window.print();
 }
 
-function logout() {
-    document.getElementById("dashboardPage").style.display = "none";
-    document.getElementById("loginPage").style.display = "flex";
-    document.getElementById("loginForm").reset();
-    document.getElementById("loginError").textContent = "";
+function toggleMenu() {
+    document.getElementById("navMenu")?.classList.toggle("show");
 }
+
+const appointmentForm = document.getElementById("appointmentForm");
+
+if (appointmentForm) {
+    appointmentForm.addEventListener("submit", function(e) {
+        e.preventDefault();
+
+        const appointment = {
+            name: document.getElementById("appointmentName").value.trim(),
+            schoolId: document.getElementById("appointmentId").value.trim(),
+            contact: document.getElementById("appointmentContact").value.trim(),
+            date: document.getElementById("appointmentDate").value,
+            time: document.getElementById("appointmentTime").value,
+            reason: document.getElementById("appointmentReason").value.trim(),
+            status: "Pending"
+        };
+
+        const appointments = getData(APPOINTMENT_KEY);
+        appointments.push(appointment);
+        localStorage.setItem(APPOINTMENT_KEY, JSON.stringify(appointments));
+
+        document.getElementById("appointmentMessage").textContent =
+            "Your appointment request has been submitted successfully.";
+
+        const result = document.getElementById("appointmentResult");
+        result.classList.remove("hidden");
+        result.style.display = "block";
+        result.scrollIntoView({ behavior: "smooth", block: "center" });
+
+        appointmentForm.reset();
+    });
+                             }
